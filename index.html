@@ -878,7 +878,7 @@ function npmToApp(nx, ny){
 const MAP_LAT_MIN=33.0, MAP_LAT_MAX=38.85, MAP_LNG_MIN=125.0, MAP_LNG_MAX=130.2;
 const SVG_W=560, SVG_H=640;
 const MARKER_R=7; // 마커 반지름 (작게)
-const MIN_DIST=MARKER_R*2+2; // 최소 간격
+const MIN_DIST=MARKER_R*2+4; // 최소 간격 (여유 조금 더)
 
 function latLngToXY(lat,lng){
   const pad=30;
@@ -887,24 +887,29 @@ function latLngToXY(lat,lng){
   return [Math.round(x*10)/10, Math.round(y*10)/10];
 }
 
-// 겹침 해소: 가까운 마커들을 살짝 밀어냄
-function deoverlap(positions, iterations=30){
+// 겹침 해소: 가까운 마커들을 살짝 밀어냄 (bounds는 선택적)
+function deoverlap(positions, iterations=30, bounds=null){
   const pts=positions.map(p=>({...p}));
+  const minDist=MIN_DIST;
   for(let iter=0;iter<iterations;iter++){
     for(let i=0;i<pts.length;i++){
       for(let j=i+1;j<pts.length;j++){
         const dx=pts[j].x-pts[i].x, dy=pts[j].y-pts[i].y;
         const dist=Math.sqrt(dx*dx+dy*dy)||0.001;
-        if(dist<MIN_DIST){
-          const push=(MIN_DIST-dist)/2+0.5;
+        if(dist<minDist){
+          const push=(minDist-dist)/2+0.5;
           const nx=dx/dist, ny=dy/dist;
           pts[i].x-=nx*push; pts[i].y-=ny*push;
           pts[j].x+=nx*push; pts[j].y+=ny*push;
-          // 경계 클램프
-          pts[i].x=Math.max(MARKER_R+2,Math.min(SVG_W-MARKER_R-2,pts[i].x));
-          pts[i].y=Math.max(MARKER_R+2,Math.min(SVG_H-MARKER_R-2,pts[i].y));
-          pts[j].x=Math.max(MARKER_R+2,Math.min(SVG_W-MARKER_R-2,pts[j].x));
-          pts[j].y=Math.max(MARKER_R+2,Math.min(SVG_H-MARKER_R-2,pts[j].y));
+          // 경계 클램프: bounds 있으면 그 안에, 없으면 SVG 전체
+          const bx0=bounds?bounds.x+MARKER_R+2:MARKER_R+2;
+          const bx1=bounds?bounds.x+bounds.w-MARKER_R-2:SVG_W-MARKER_R-2;
+          const by0=bounds?bounds.y+MARKER_R+2:MARKER_R+2;
+          const by1=bounds?bounds.y+bounds.h-MARKER_R-2:SVG_H-MARKER_R-2;
+          pts[i].x=Math.max(bx0,Math.min(bx1,pts[i].x));
+          pts[i].y=Math.max(by0,Math.min(by1,pts[i].y));
+          pts[j].x=Math.max(bx0,Math.min(bx1,pts[j].x));
+          pts[j].y=Math.max(by0,Math.min(by1,pts[j].y));
         }
       }
     }
@@ -921,7 +926,7 @@ function renderSvgMap(){
 
   // 권역별: 해당 권역 좌표로 viewBox 동적 계산
   let vbX=0,vbY=0,vbW=SVG_W,vbH=SVG_H;
-  const PAD=48; // 여백 (마커 반지름 + 툴팁 여유)
+  const PAD=60; // 여백 (마커 반지름 + 툴팁 텍스트 여유)
   if(!isAll && filtered.length>0){
     const xs=filtered.map(m=>latLngToXY(m.lat,m.lng)[0]);
     const ys=filtered.map(m=>latLngToXY(m.lat,m.lng)[1]);
@@ -939,8 +944,9 @@ function renderSvgMap(){
     const [x,y]=latLngToXY(item.lat,item.lng);
     return {key:item.key, ox:x, oy:y, x, y};
   });
-  // 겹침 해소 (전체 모드에서만; 권역별은 자체 공간 충분)
-  const positions=isAll?deoverlap(rawPositions,40):rawPositions;
+  // 겹침 해소 (전체: 40회, 권역별: 60회로 더 충분히)
+  const zoneBounds=isAll?null:{x:vbX,y:vbY,w:vbW,h:vbH};
+  const positions=deoverlap(rawPositions, isAll?40:60, zoneBounds);
 
   const NS="http://www.w3.org/2000/svg";
   const svg=document.createElementNS(NS,"svg");
@@ -967,6 +973,25 @@ function renderSvgMap(){
     mapBg.appendChild(path);
   });
   svg.appendChild(mapBg);
+
+  // 권역 뷰: 레이블 위치를 겹침 감지해 위/아래 교대 배치
+  // 각 마커에 대해 위쪽 레이블이 다른 마커 원과 겹치면 아래쪽으로
+  function getLabelDir(pos, allPos){
+    if(isAll) return -1; // 전체: 항상 위
+    // 위쪽 레이블 중심 y
+    const refSize=Math.max(vbW,vbH,100);
+    const scale=refSize/420;
+    const th=(Math.max(7,Math.round(10*scale))+6*scale);
+    const labelY=pos.y-(MARKER_R+th/2+3*scale);
+    // 위쪽에 다른 마커가 있으면 아래쪽으로
+    for(const other of allPos){
+      if(other===pos) continue;
+      const dy=other.y-labelY;
+      const dx=other.x-pos.x;
+      if(Math.abs(dx)<20*scale && Math.abs(dy)<th+MARKER_R) return 1;
+    }
+    return -1;
+  }
 
   // 마커 레이어 (툴팁을 맨 위에 그리기 위해 분리)
   const markerLayer=document.createElementNS(NS,"g");
@@ -1003,16 +1028,20 @@ function renderSvgMap(){
     g.addEventListener("keydown",(e)=>{if(e.key==="Enter"||e.key===" "){selectedMapKey=pos.key;renderSvgMap();showMapDetail(pos.key);}});
     markerLayer.appendChild(g);
 
-    // 툴팁 (마커 위 말풍선)
-    // 권역별은 viewBox가 작아 SVG 단위가 화면에서 더 크게 보임 → 툴팁 크기도 맞춤
-    const scale=isAll?1:Math.min(vbW,vbH)/320; // 비율 보정
+    // 툴팁/레이블
+    // scale: 전체=1, 권역별=viewBox 크기 기반 (화면 픽셀과 SVG 단위 비율 맞춤)
+    const refSize=Math.max(vbW, vbH, 100);
+    const scale=isAll?1:refSize/420;
     const name=item.name.replace(/\([^)]*\)/,""); // 괄호 제거
-    const fontSize=Math.round(9*scale);
-    const charW=fontSize*0.65;
-    const tw=name.length*charW+14*scale;
-    const th=16*scale;
+    const fontSize=Math.max(7, Math.round(10*scale));
+    const charW=fontSize*0.6;
+    const tw=name.length*charW+10*scale;
+    const th=fontSize+6*scale;
     const tx=x;
-    const ty=y-MARKER_R*scale-th/2-3*scale;
+    // 레이블을 위/아래 중 덜 겹치는 방향으로 배치
+    const labelDir=getLabelDir(pos, positions);
+    const labelOffY=labelDir*(MARKER_R+th/2+3*scale);
+    const ty=y+labelOffY;
 
     const tg=document.createElementNS(NS,"g");
     tg.setAttribute("class","map-tooltip");
@@ -1022,7 +1051,7 @@ function renderSvgMap(){
     rect.setAttribute("class","tooltip-bg");
     rect.setAttribute("x",tx-tw/2);rect.setAttribute("y",ty-th/2);
     rect.setAttribute("width",tw);rect.setAttribute("height",th);
-    rect.setAttribute("rx",4*scale);
+    rect.setAttribute("rx",Math.max(2,3*scale));
 
     const label=document.createElementNS(NS,"text");
     label.setAttribute("class","tooltip-text");
