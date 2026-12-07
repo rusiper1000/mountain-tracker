@@ -879,23 +879,40 @@ let selectedMapKey=null;
 function renderSvgMap(){
   const wrap=document.getElementById("svgMapWrap");
   const filtered=activeZone==="all"?MASTER:MASTER.filter(m=>m.zone===activeZone);
+  const isAll=activeZone==="all";
+
+  // 권역별: 해당 권역 좌표로 viewBox 동적 계산
+  let vbX=0,vbY=0,vbW=SVG_W,vbH=SVG_H;
+  const PAD=48; // 여백 (마커 반지름 + 툴팁 여유)
+  if(!isAll && filtered.length>0){
+    const xs=filtered.map(m=>latLngToXY(m.lat,m.lng)[0]);
+    const ys=filtered.map(m=>latLngToXY(m.lat,m.lng)[1]);
+    const minX=Math.min(...xs), maxX=Math.max(...xs);
+    const minY=Math.min(...ys), maxY=Math.max(...ys);
+    const rngX=Math.max(maxX-minX,60); // 최소 범위 보장
+    const rngY=Math.max(maxY-minY,60);
+    // 비율 유지하며 PAD 추가
+    vbX=minX-PAD; vbY=minY-PAD;
+    vbW=rngX+PAD*2; vbH=rngY+PAD*2;
+  }
 
   // 원본 위경도 → SVG 좌표
   const rawPositions=filtered.map(item=>{
     const [x,y]=latLngToXY(item.lat,item.lng);
     return {key:item.key, ox:x, oy:y, x, y};
   });
-  // 겹침 해소 (전체 모드에서만)
-  const positions=activeZone==="all"?deoverlap(rawPositions,40):rawPositions;
+  // 겹침 해소 (전체 모드에서만; 권역별은 자체 공간 충분)
+  const positions=isAll?deoverlap(rawPositions,40):rawPositions;
 
   const NS="http://www.w3.org/2000/svg";
   const svg=document.createElementNS(NS,"svg");
-  svg.setAttribute("viewBox",`0 0 ${SVG_W} ${SVG_H}`);
+  svg.setAttribute("viewBox",`${vbX} ${vbY} ${vbW} ${vbH}`);
   svg.setAttribute("xmlns",NS);
 
   // 배경
   const bg=document.createElementNS(NS,"rect");
-  bg.setAttribute("width",SVG_W);bg.setAttribute("height",SVG_H);
+  bg.setAttribute("x",vbX);bg.setAttribute("y",vbY);
+  bg.setAttribute("width",vbW);bg.setAttribute("height",vbH);
   bg.setAttribute("fill","transparent");svg.appendChild(bg);
 
   // 마커 레이어 (툴팁을 맨 위에 그리기 위해 분리)
@@ -933,12 +950,16 @@ function renderSvgMap(){
     g.addEventListener("keydown",(e)=>{if(e.key==="Enter"||e.key===" "){selectedMapKey=pos.key;renderSvgMap();showMapDetail(pos.key);}});
     markerLayer.appendChild(g);
 
-    // 툴팁 (마커 위 말풍선, 항상 표시 — 겹침 시엔 hover로만)
-    const name=item.name.replace(/\([^)]*\)/,"").slice(0,4); // 괄호 제거 후 최대4자
-    const tw=name.length*8+16;
-    const th=20;
+    // 툴팁 (마커 위 말풍선)
+    // 권역별은 viewBox가 작아 SVG 단위가 화면에서 더 크게 보임 → 툴팁 크기도 맞춤
+    const scale=isAll?1:Math.min(vbW,vbH)/320; // 비율 보정
+    const name=item.name.replace(/\([^)]*\)/,""); // 괄호 제거
+    const fontSize=Math.round(9*scale);
+    const charW=fontSize*0.65;
+    const tw=name.length*charW+14*scale;
+    const th=16*scale;
     const tx=x;
-    const ty=y-MARKER_R-th/2-4;
+    const ty=y-MARKER_R*scale-th/2-3*scale;
 
     const tg=document.createElementNS(NS,"g");
     tg.setAttribute("class","map-tooltip");
@@ -948,20 +969,24 @@ function renderSvgMap(){
     rect.setAttribute("class","tooltip-bg");
     rect.setAttribute("x",tx-tw/2);rect.setAttribute("y",ty-th/2);
     rect.setAttribute("width",tw);rect.setAttribute("height",th);
-    rect.setAttribute("rx","5");
+    rect.setAttribute("rx",4*scale);
 
     const label=document.createElementNS(NS,"text");
     label.setAttribute("class","tooltip-text");
     label.setAttribute("x",tx);label.setAttribute("y",ty);
+    label.setAttribute("font-size",fontSize);
     label.textContent=name;
 
     tg.appendChild(rect);tg.appendChild(label);
 
-    // 호버 시 툴팁 표시
-    g.addEventListener("mouseenter",()=>tg.classList.add("visible"));
-    g.addEventListener("mouseleave",()=>{if(selectedMapKey!==pos.key) tg.classList.remove("visible");});
-    // 선택된 마커는 툴팁 항상 표시
-    if(selectedMapKey===pos.key) tg.classList.add("visible");
+    // 권역별: 이름 항상 표시 / 전체: 호버 시만
+    if(!isAll){
+      tg.classList.add("visible"); // 권역별은 항상 표시
+    } else {
+      g.addEventListener("mouseenter",()=>tg.classList.add("visible"));
+      g.addEventListener("mouseleave",()=>{if(selectedMapKey!==pos.key) tg.classList.remove("visible");});
+      if(selectedMapKey===pos.key) tg.classList.add("visible");
+    }
 
     tooltipLayer.appendChild(tg);
   });
