@@ -354,10 +354,12 @@ h1{margin:0 0 10px;font-size:28px;font-weight:900;letter-spacing:-.8px;line-heig
 
     <div class="filter-bar" role="tablist">
       <button class="tab-btn active" data-tab="all" role="tab" aria-selected="true">전체</button>
-      <button class="tab-btn" data-tab="forest" role="tab" aria-selected="false">산림청</button>
-      <button class="tab-btn" data-tab="black" role="tab" aria-selected="false">블랙야크</button>
+      <button class="tab-btn" data-tab="undone_forest" role="tab" aria-selected="false">🌲 산림청 미완</button>
+      <button class="tab-btn" data-tab="undone_black" role="tab" aria-selected="false">🦬 블랙야크 미완</button>
       <button class="tab-btn" data-tab="done" role="tab" aria-selected="false">방문기록 있음</button>
-      <button class="tab-btn" data-tab="undone" role="tab" aria-selected="false">미기록</button>
+      <button class="tab-btn" data-tab="undone" role="tab" aria-selected="false">미기록 전체</button>
+      <button class="tab-btn" data-tab="forest" role="tab" aria-selected="false">산림청 전체</button>
+      <button class="tab-btn" data-tab="black" role="tab" aria-selected="false">블랙야크 전체</button>
     </div>
     <div class="toolbar">
       <input id="searchInput" type="search" class="field" placeholder="산 이름 또는 지역 검색" style="height:40px"/>
@@ -374,6 +376,7 @@ h1{margin:0 0 10px;font-size:28px;font-weight:900;letter-spacing:-.8px;line-heig
       <button class="btn-danger" id="resetBtn" type="button">기록 초기화</button>
     </div>
     <input id="importFile" type="file" accept=".json" style="display:none;" aria-hidden="true" />
+    <div id="zoneProgressWrap" style="margin-bottom:14px;display:none;"></div>
     <div class="list-meta"><span id="listCountLabel">목록 0개</span><span id="listMetaInfo"></span></div>
     <div class="list" id="mountainList" role="list"></div>
   </div>
@@ -738,8 +741,12 @@ function renderDashboard(){
 
 /* ─── 탭 필터 ─── */
 function matchesTab(item,tab){
-  if(tab==="forest") return item.forest100;if(tab==="black") return item.blackyak100;
-  if(tab==="done") return mountainDone(item);if(tab==="undone") return !mountainDone(item);
+  if(tab==="forest") return item.forest100;
+  if(tab==="black") return item.blackyak100;
+  if(tab==="done") return mountainDone(item);
+  if(tab==="undone") return !mountainDone(item);
+  if(tab==="undone_forest") return item.forest100 && !getCert(item.key).forest;
+  if(tab==="undone_black") return item.blackyak100 && !getCert(item.key).black;
   return true;
 }
 function populateQuickSelect(){
@@ -756,7 +763,7 @@ function populateQuickSelect(){
 /* ─── 최근 기록 ─── */
 function renderRecent(){
   const box=document.getElementById("recentList");box.innerHTML="";
-  document.getElementById("currentTabLabel").textContent={all:"전체",forest:"산림청",black:"블랙야크",done:"방문기록 있음",undone:"미기록"}[activeTab]||"전체";
+  document.getElementById("currentTabLabel").textContent={all:"전체",forest:"산림청 전체",black:"블랙야크 전체",done:"방문기록 있음",undone:"미기록 전체",undone_forest:"🌲 산림청 미완",undone_black:"🦬 블랙야크 미완"}[activeTab]||"전체";
   const top5=getAllVisitRows().slice(0,5);
   if(!top5.length){box.innerHTML='<div class="empty">아직 등산 기록이 없습니다.</div>';return;}
   top5.forEach(row=>{
@@ -767,7 +774,46 @@ function renderRecent(){
 }
 
 /* ─── 리스트 렌더 ─── */
+/* 권역별 진행률 */
+const ZONE_LABELS={capital:"수도권",gangwon:"강원권",chungcheong:"충청권",jeolla:"전라권",gyeongsang:"경상권",jeju:"제주권"};
+
+function renderZoneProgress(tab){
+  const wrap=document.getElementById("zoneProgressWrap");
+  // 전체/미완료 계열 탭에서만 표시
+  const showFor=["all","undone","undone_forest","undone_black","forest","black"];
+  if(!showFor.includes(tab)){wrap.style.display="none";return;}
+  wrap.style.display="";
+  const rows=Object.entries(ZONE_LABELS).map(([zk,zname])=>{
+    const inZone=MASTER.filter(m=>m.zone===zk);
+    let total,done;
+    if(tab==="undone_forest"||tab==="forest"){
+      const sub=inZone.filter(m=>m.forest100);
+      total=sub.length; done=sub.filter(m=>getCert(m.key).forest).length;
+    } else if(tab==="undone_black"||tab==="black"){
+      const sub=inZone.filter(m=>m.blackyak100);
+      total=sub.length; done=sub.filter(m=>getCert(m.key).black).length;
+    } else {
+      total=inZone.length; done=inZone.filter(m=>mountainDone(m)).length;
+    }
+    const pct=total?Math.round(done/total*100):0;
+    return {zname,done,total,pct};
+  });
+  wrap.innerHTML=`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+    ${rows.map(r=>`<div style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span style="font-size:12px;font-weight:800;color:var(--text)">${r.zname}</span>
+        <span style="font-size:11px;font-weight:700;color:var(--sub)">${r.done}/${r.total}</span>
+      </div>
+      <div style="height:5px;background:var(--line);border-radius:999px;overflow:hidden;">
+        <div style="height:100%;width:${r.pct}%;background:var(--blue);border-radius:999px;transition:width .4s;"></div>
+      </div>
+      <div style="font-size:10px;color:var(--sub);margin-top:3px;text-align:right;">${r.pct}%</div>
+    </div>`).join("")}
+  </div>`;
+}
+
 function renderList(){
+  renderZoneProgress(activeTab);
   const list=document.getElementById("mountainList");
   const query=document.getElementById("searchInput").value.trim().toLowerCase();
   const sortBy=document.getElementById("sortFilter").value;
