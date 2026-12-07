@@ -974,23 +974,69 @@ function renderSvgMap(){
   });
   svg.appendChild(mapBg);
 
-  // 권역 뷰: 레이블 위치를 겹침 감지해 위/아래 교대 배치
-  // 각 마커에 대해 위쪽 레이블이 다른 마커 원과 겹치면 아래쪽으로
-  function getLabelDir(pos, allPos){
-    if(isAll) return -1; // 전체: 항상 위
-    // 위쪽 레이블 중심 y
-    const refSize=Math.max(vbW,vbH,100);
-    const scale=refSize/420;
-    const th=(Math.max(7,Math.round(10*scale))+6*scale);
-    const labelY=pos.y-(MARKER_R+th/2+3*scale);
-    // 위쪽에 다른 마커가 있으면 아래쪽으로
-    for(const other of allPos){
-      if(other===pos) continue;
-      const dy=other.y-labelY;
-      const dx=other.x-pos.x;
-      if(Math.abs(dx)<20*scale && Math.abs(dy)<th+MARKER_R) return 1;
+  // ── 레이블 크기 계산 ──
+  // 권역별: viewBox가 작을수록 SVG 단위 1px이 화면에서 크게 보임
+  // 화면 너비 ~390px 기준, SVG viewBox 너비 대비 비율로 폰트 크기 조정
+  const refSize=Math.max(vbW, vbH, 100);
+  const labelScale=isAll?1:refSize/380;
+  const fontSize=isAll?9:Math.max(8, Math.min(14, Math.round(9*labelScale)));
+  const charW=fontSize*0.58;
+  const LH=fontSize+5*labelScale; // 레이블 높이
+  const GAP=MARKER_R+2*labelScale; // 마커 경계~레이블 간격
+
+  // 각 마커마다 레이블 초기 위치 = 마커 위쪽
+  const labelPos=positions.map(pos=>{
+    const name=getItem(pos.key).name.replace(/\([^)]*\)/,"");
+    const lw=name.length*charW+8*labelScale;
+    return {
+      key:pos.key,
+      mx:pos.x, my:pos.y,  // 마커 중심
+      lx:pos.x,            // 레이블 중심 x (초기=마커와 같음)
+      ly:pos.y-GAP-LH/2,  // 레이블 중심 y (초기=마커 위쪽)
+      lw, lh:LH,
+      name,
+      dir:-1               // -1=위, 1=아래
+    };
+  });
+
+  if(!isAll){
+    // 레이블끼리 겹침 해소: force-push 100회
+    for(let iter=0;iter<100;iter++){
+      for(let i=0;i<labelPos.length;i++){
+        const a=labelPos[i];
+        // 마커와 레이블 연결 유지: ly는 마커 위or아래 고정
+        // lx만 좌우로 밀기
+        for(let j=i+1;j<labelPos.length;j++){
+          const b=labelPos[j];
+          // 두 레이블 AABB 겹침 체크
+          const overlapX=Math.abs(a.lx-b.lx)<(a.lw+b.lw)/2+1;
+          const overlapY=Math.abs(a.ly-b.ly)<(a.lh+b.lh)/2+1;
+          if(overlapX && overlapY){
+            // 주로 x축으로 밀기
+            const dx=a.lx-b.lx||0.1;
+            const pushX=((a.lw+b.lw)/2+2-Math.abs(dx))/2;
+            if(Math.abs(dx)<=Math.abs(a.ly-b.ly)||true){
+              a.lx+=Math.sign(dx)*pushX*0.7;
+              b.lx-=Math.sign(dx)*pushX*0.7;
+            }
+            // 겹침이 심하면 y도 조정 (한쪽을 아래로)
+            if(Math.abs(a.lx-b.lx)<(a.lw+b.lw)/2 && Math.abs(a.ly-b.ly)<(a.lh+b.lh)/2){
+              // 더 위에 있는 레이블을 더 위로, 더 아래를 더 아래로
+              const dy=a.ly-b.ly||0.1;
+              const pushY=((a.lh+b.lh)/2+2-Math.abs(dy))/2;
+              a.ly+=Math.sign(dy)*pushY*0.5;
+              b.ly-=Math.sign(dy)*pushY*0.5;
+            }
+          }
+        }
+        // 레이블-마커 연결선이 너무 길어지지 않게 lx는 마커 ±40*scale 이내로
+        const maxDrift=40*labelScale;
+        a.lx=Math.max(a.mx-maxDrift, Math.min(a.mx+maxDrift, a.lx));
+        // viewBox 경계 클램프
+        a.lx=Math.max(vbX+a.lw/2+2, Math.min(vbX+vbW-a.lw/2-2, a.lx));
+        a.ly=Math.max(vbY+a.lh/2+2, Math.min(vbY+vbH-a.lh/2-2, a.ly));
+      }
     }
-    return -1;
   }
 
   // 마커 레이어 (툴팁을 맨 위에 그리기 위해 분리)
@@ -1001,6 +1047,7 @@ function renderSvgMap(){
     const item=getItem(pos.key);
     const type=progressType(pos.key);
     const {x,y}=pos;
+    const lp=labelPos[idx];
 
     // 마커 그룹
     const g=document.createElementNS(NS,"g");
@@ -1022,26 +1069,37 @@ function renderSvgMap(){
 
     g.addEventListener("click",()=>{
       selectedMapKey=pos.key;
-      renderSvgMap(); // 선택 상태 반영 위해 재렌더
+      renderSvgMap();
       showMapDetail(pos.key);
     });
     g.addEventListener("keydown",(e)=>{if(e.key==="Enter"||e.key===" "){selectedMapKey=pos.key;renderSvgMap();showMapDetail(pos.key);}});
     markerLayer.appendChild(g);
 
     // 툴팁/레이블
-    // scale: 전체=1, 권역별=viewBox 크기 기반 (화면 픽셀과 SVG 단위 비율 맞춤)
-    const refSize=Math.max(vbW, vbH, 100);
-    const scale=isAll?1:refSize/420;
-    const name=item.name.replace(/\([^)]*\)/,""); // 괄호 제거
-    const fontSize=Math.max(7, Math.round(10*scale));
-    const charW=fontSize*0.6;
-    const tw=name.length*charW+10*scale;
-    const th=fontSize+6*scale;
-    const tx=x;
-    // 레이블을 위/아래 중 덜 겹치는 방향으로 배치
-    const labelDir=getLabelDir(pos, positions);
-    const labelOffY=labelDir*(MARKER_R+th/2+3*scale);
-    const ty=y+labelOffY;
+    const name=lp.name;
+    const tw=lp.lw, th=lp.lh;
+    const tx=isAll?x:lp.lx;
+    const ty=isAll?(y-MARKER_R-th/2-3):lp.ly;
+
+    // 권역 뷰: 레이블이 마커에서 멀어지면 연결선 그리기
+    if(!isAll){
+      const dist=Math.sqrt((tx-x)**2+(ty-y)**2);
+      if(dist>MARKER_R+th/2+4){
+        // 마커 가장자리 → 레이블 가장자리 선
+        const angle=Math.atan2(ty-y, tx-x);
+        const x1=x+Math.cos(angle)*MARKER_R;
+        const y1=y+Math.sin(angle)*MARKER_R;
+        const x2=tx-Math.cos(angle)*tw/2*0.5;
+        const y2=ty;
+        const line=document.createElementNS(NS,"line");
+        line.setAttribute("x1",x1);line.setAttribute("y1",y1);
+        line.setAttribute("x2",x2);line.setAttribute("y2",y2);
+        line.setAttribute("stroke","rgba(255,255,255,0.4)");
+        line.setAttribute("stroke-width",0.8*labelScale);
+        line.style.pointerEvents="none";
+        tooltipLayer.appendChild(line);
+      }
+    }
 
     const tg=document.createElementNS(NS,"g");
     tg.setAttribute("class","map-tooltip");
@@ -1051,7 +1109,7 @@ function renderSvgMap(){
     rect.setAttribute("class","tooltip-bg");
     rect.setAttribute("x",tx-tw/2);rect.setAttribute("y",ty-th/2);
     rect.setAttribute("width",tw);rect.setAttribute("height",th);
-    rect.setAttribute("rx",Math.max(2,3*scale));
+    rect.setAttribute("rx",Math.max(2,3*labelScale));
 
     const label=document.createElementNS(NS,"text");
     label.setAttribute("class","tooltip-text");
@@ -1061,9 +1119,8 @@ function renderSvgMap(){
 
     tg.appendChild(rect);tg.appendChild(label);
 
-    // 권역별: 이름 항상 표시 / 전체: 호버 시만
     if(!isAll){
-      tg.classList.add("visible"); // 권역별은 항상 표시
+      tg.classList.add("visible");
     } else {
       g.addEventListener("mouseenter",()=>tg.classList.add("visible"));
       g.addEventListener("mouseleave",()=>{if(selectedMapKey!==pos.key) tg.classList.remove("visible");});
