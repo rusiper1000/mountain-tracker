@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="명산 인증수첩" />
 <link rel="manifest" href="./manifest.webmanifest" />
-<link rel="apple-touch-icon" href="./icon-192.png" />
+<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
 <title>대한민국 100대 명산 인증 수첩 v100</title>
 <style>
 :root {
@@ -174,19 +174,31 @@ h1{margin:0 0 10px;font-size:28px;font-weight:900;letter-spacing:-.8px;line-heig
 .zone-btn.active{background:var(--blue);color:#fff;border-color:var(--blue);box-shadow:0 4px 12px rgba(42,98,54,.2);}
 
 /* SVG 지도 컨테이너 */
-.svg-map-wrap{position:relative;width:100%;background:linear-gradient(160deg,#dbeedd,#cce5c9 60%,#c5e0c2);border-radius:20px;border:1px solid #cfe3cf;overflow:hidden;margin-bottom:14px;}
+.svg-map-wrap{position:relative;width:100%;background:linear-gradient(160deg,#dbeedd,#cce5c9 60%,#c5e0c2);border-radius:20px;border:1px solid #cfe3cf;overflow:visible;margin-bottom:14px;touch-action:none;}
 @media(prefers-color-scheme:dark){.svg-map-wrap{background:linear-gradient(160deg,#182a19,#152618 60%,#122414);border-color:#283c28}}
-.svg-map-wrap svg{display:block;width:100%;}
+.svg-map-wrap svg{display:block;width:100%;border-radius:20px;overflow:hidden;}
 
 /* 마커 */
 .map-marker{cursor:pointer;transition:transform .15s;}
-.map-marker:hover .marker-circle{filter:brightness(1.15)}
-.map-marker:active{transform:scale(.92)}
-.marker-circle{transition:filter .15s;}
-.marker-circle.pending{fill:var(--orange)}.marker-circle.forest{fill:var(--blue)}.marker-circle.black{fill:var(--green)}.marker-circle.both{fill:var(--purple)}
-.marker-label{fill:#fff;font-size:9px;font-weight:900;text-anchor:middle;dominant-baseline:central;pointer-events:none;letter-spacing:-.3px;}
-.marker-name{fill:var(--text);font-size:9.5px;font-weight:800;text-anchor:middle;dominant-baseline:auto;pointer-events:none;}
-@media(prefers-color-scheme:dark){.marker-name{fill:#d0ead2}}
+.map-marker:hover{transform:scale(1.3);}
+.map-marker.selected{transform:scale(1.4);}
+.map-marker:active{transform:scale(1.1)}
+.marker-dot{transition:filter .15s;stroke:#fff;stroke-width:1.5;}
+.marker-dot.pending{fill:#e07020}
+.marker-dot.forest{fill:#2a6236}
+.marker-dot.black{fill:#3a7f4a}
+.marker-dot.both{fill:#5e44b8}
+.marker-lbl{fill:#fff;font-size:7px;font-weight:900;text-anchor:middle;dominant-baseline:central;pointer-events:none;}
+
+/* 툴팁 말풍선 */
+.map-tooltip{pointer-events:none;opacity:0;transition:opacity .15s;}
+.map-tooltip.visible{opacity:1;}
+.tooltip-bg{fill:white;stroke:#ccc;stroke-width:1;rx:6;filter:drop-shadow(0 2px 4px rgba(0,0,0,.18));}
+.tooltip-text{font-size:11px;font-weight:800;fill:#141f16;text-anchor:middle;dominant-baseline:central;}
+@media(prefers-color-scheme:dark){
+  .tooltip-bg{fill:#182019;stroke:#283c2a;}
+  .tooltip-text{fill:#e2ede3;}
+}
 
 /* 지도 범례 */
 .map-legend{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
@@ -825,62 +837,137 @@ function renderList(){
 /* ══════════════════════════════════
    SVG 지도 렌더
 ══════════════════════════════════ */
-// 위경도 → SVG 좌표 변환 (한국 영역 기준)
-const MAP_LAT_MIN=33.0, MAP_LAT_MAX=38.7, MAP_LNG_MIN=124.5, MAP_LNG_MAX=131.0;
-const SVG_W=800, SVG_H=680;
+const MAP_LAT_MIN=33.0, MAP_LAT_MAX=38.85, MAP_LNG_MIN=125.0, MAP_LNG_MAX=130.2;
+const SVG_W=560, SVG_H=640;
+const MARKER_R=7; // 마커 반지름 (작게)
+const MIN_DIST=MARKER_R*2+2; // 최소 간격
+
 function latLngToXY(lat,lng){
-  const x=(lng-MAP_LNG_MIN)/(MAP_LNG_MAX-MAP_LNG_MIN)*SVG_W;
-  const y=(MAP_LAT_MAX-lat)/(MAP_LAT_MAX-MAP_LAT_MIN)*SVG_H;
+  const pad=30;
+  const x=pad+(lng-MAP_LNG_MIN)/(MAP_LNG_MAX-MAP_LNG_MIN)*(SVG_W-pad*2);
+  const y=pad+(MAP_LAT_MAX-lat)/(MAP_LAT_MAX-MAP_LAT_MIN)*(SVG_H-pad*2);
   return [Math.round(x*10)/10, Math.round(y*10)/10];
 }
+
+// 겹침 해소: 가까운 마커들을 살짝 밀어냄
+function deoverlap(positions, iterations=30){
+  const pts=positions.map(p=>({...p}));
+  for(let iter=0;iter<iterations;iter++){
+    for(let i=0;i<pts.length;i++){
+      for(let j=i+1;j<pts.length;j++){
+        const dx=pts[j].x-pts[i].x, dy=pts[j].y-pts[i].y;
+        const dist=Math.sqrt(dx*dx+dy*dy)||0.001;
+        if(dist<MIN_DIST){
+          const push=(MIN_DIST-dist)/2+0.5;
+          const nx=dx/dist, ny=dy/dist;
+          pts[i].x-=nx*push; pts[i].y-=ny*push;
+          pts[j].x+=nx*push; pts[j].y+=ny*push;
+          // 경계 클램프
+          pts[i].x=Math.max(MARKER_R+2,Math.min(SVG_W-MARKER_R-2,pts[i].x));
+          pts[i].y=Math.max(MARKER_R+2,Math.min(SVG_H-MARKER_R-2,pts[i].y));
+          pts[j].x=Math.max(MARKER_R+2,Math.min(SVG_W-MARKER_R-2,pts[j].x));
+          pts[j].y=Math.max(MARKER_R+2,Math.min(SVG_H-MARKER_R-2,pts[j].y));
+        }
+      }
+    }
+  }
+  return pts;
+}
+
+let selectedMapKey=null;
 
 function renderSvgMap(){
   const wrap=document.getElementById("svgMapWrap");
   const filtered=activeZone==="all"?MASTER:MASTER.filter(m=>m.zone===activeZone);
 
-  // 성도명 클러스터 겹침 방지를 위한 라벨 위치 조정
+  // 원본 위경도 → SVG 좌표
+  const rawPositions=filtered.map(item=>{
+    const [x,y]=latLngToXY(item.lat,item.lng);
+    return {key:item.key, ox:x, oy:y, x, y};
+  });
+  // 겹침 해소 (전체 모드에서만)
+  const positions=activeZone==="all"?deoverlap(rawPositions,40):rawPositions;
+
   const NS="http://www.w3.org/2000/svg";
   const svg=document.createElementNS(NS,"svg");
   svg.setAttribute("viewBox",`0 0 ${SVG_W} ${SVG_H}`);
   svg.setAttribute("xmlns",NS);
-  svg.style.width="100%";
 
-  // 배경 사각형
+  // 배경
   const bg=document.createElementNS(NS,"rect");
   bg.setAttribute("width",SVG_W);bg.setAttribute("height",SVG_H);
   bg.setAttribute("fill","transparent");svg.appendChild(bg);
 
-  filtered.forEach(item=>{
-    const [x,y]=latLngToXY(item.lat,item.lng);
-    const type=progressType(item.key);
-    const visitCount=getVisits(item.key).length;
-    const r=16; // 반지름
+  // 마커 레이어 (툴팁을 맨 위에 그리기 위해 분리)
+  const markerLayer=document.createElementNS(NS,"g");
+  const tooltipLayer=document.createElementNS(NS,"g");
+
+  positions.forEach((pos,idx)=>{
+    const item=getItem(pos.key);
+    const type=progressType(pos.key);
+    const {x,y}=pos;
+
+    // 마커 그룹
     const g=document.createElementNS(NS,"g");
-    g.setAttribute("class","map-marker");
+    g.setAttribute("class","map-marker"+(selectedMapKey===pos.key?" selected":""));
     g.setAttribute("role","button");
-    g.setAttribute("aria-label",`${item.name}, 방문 ${visitCount}회`);
     g.setAttribute("tabindex","0");
-    // 원
+    g.style.transformOrigin=`${x}px ${y}px`;
+
     const circle=document.createElementNS(NS,"circle");
-    circle.setAttribute("cx",x);circle.setAttribute("cy",y);circle.setAttribute("r",r);
-    circle.setAttribute("class",`marker-circle ${type}`);
-    // 텍스트 (산/블/둘/미)
+    circle.setAttribute("cx",x);circle.setAttribute("cy",y);circle.setAttribute("r",MARKER_R);
+    circle.setAttribute("class",`marker-dot ${type}`);
+
     const txt=document.createElementNS(NS,"text");
     txt.setAttribute("x",x);txt.setAttribute("y",y);
-    txt.setAttribute("class","marker-label");txt.textContent=dotLabel(type);
-    // 산 이름 (원 아래)
-    const nameTxt=document.createElementNS(NS,"text");
-    nameTxt.setAttribute("x",x);nameTxt.setAttribute("y",y+r+12);
-    nameTxt.setAttribute("class","marker-name");
-    // 이름이 길면 축약
-    const displayName=item.name.length>5?item.name.slice(0,4)+"…":item.name;
-    nameTxt.textContent=displayName;
-    g.appendChild(circle);g.appendChild(txt);g.appendChild(nameTxt);
-    g.addEventListener("click",()=>showMapDetail(item.key));
-    g.addEventListener("keydown",(e)=>{if(e.key==="Enter"||e.key===" ") showMapDetail(item.key);});
-    svg.appendChild(g);
+    txt.setAttribute("class","marker-lbl");
+    txt.textContent=dotLabel(type);
+
+    g.appendChild(circle);g.appendChild(txt);
+
+    g.addEventListener("click",()=>{
+      selectedMapKey=pos.key;
+      renderSvgMap(); // 선택 상태 반영 위해 재렌더
+      showMapDetail(pos.key);
+    });
+    g.addEventListener("keydown",(e)=>{if(e.key==="Enter"||e.key===" "){selectedMapKey=pos.key;renderSvgMap();showMapDetail(pos.key);}});
+    markerLayer.appendChild(g);
+
+    // 툴팁 (마커 위 말풍선, 항상 표시 — 겹침 시엔 hover로만)
+    const name=item.name.replace(/\([^)]*\)/,"").slice(0,4); // 괄호 제거 후 최대4자
+    const tw=name.length*8+16;
+    const th=20;
+    const tx=x;
+    const ty=y-MARKER_R-th/2-4;
+
+    const tg=document.createElementNS(NS,"g");
+    tg.setAttribute("class","map-tooltip");
+    tg.style.pointerEvents="none";
+
+    const rect=document.createElementNS(NS,"rect");
+    rect.setAttribute("class","tooltip-bg");
+    rect.setAttribute("x",tx-tw/2);rect.setAttribute("y",ty-th/2);
+    rect.setAttribute("width",tw);rect.setAttribute("height",th);
+    rect.setAttribute("rx","5");
+
+    const label=document.createElementNS(NS,"text");
+    label.setAttribute("class","tooltip-text");
+    label.setAttribute("x",tx);label.setAttribute("y",ty);
+    label.textContent=name;
+
+    tg.appendChild(rect);tg.appendChild(label);
+
+    // 호버 시 툴팁 표시
+    g.addEventListener("mouseenter",()=>tg.classList.add("visible"));
+    g.addEventListener("mouseleave",()=>{if(selectedMapKey!==pos.key) tg.classList.remove("visible");});
+    // 선택된 마커는 툴팁 항상 표시
+    if(selectedMapKey===pos.key) tg.classList.add("visible");
+
+    tooltipLayer.appendChild(tg);
   });
 
+  svg.appendChild(markerLayer);
+  svg.appendChild(tooltipLayer);
   wrap.innerHTML="";wrap.appendChild(svg);
 }
 
