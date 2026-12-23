@@ -1,16 +1,11 @@
-/* ─── 100대 명산 인증 수첩 — Service Worker v101 ─── */
-const CACHE_NAME = "mountain-v101-cache";
+/* ─── 100대 명산 인증 수첩 — Service Worker v102 ─── */
+const CACHE_NAME = "mountain-v102-cache";
 const ASSETS = [
-  "./index.html?v=v101",
+  "./index.html?v=v102",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
-  "./apple-touch-icon.png",
-  "./vendor/leaflet/leaflet.css",
-  "./vendor/leaflet/leaflet.js",
-  "./vendor/markercluster/MarkerCluster.css",
-  "./vendor/markercluster/MarkerCluster.Default.css",
-  "./vendor/markercluster/leaflet.markercluster.js"
+  "./apple-touch-icon.png"
 ];
 
 self.addEventListener("install", event => {
