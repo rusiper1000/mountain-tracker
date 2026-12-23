@@ -2,7 +2,7 @@
   "name": "대한민국 100대 명산 인증 수첩",
   "short_name": "명산 인증수첩",
   "description": "산림청·블랙야크 100대 명산 방문 기록 및 인증 관리 앱",
-  "start_url": "./index.html?v=v100",
+  "start_url": "./index.html?v=v101",
   "display": "standalone",
   "background_color": "#0e1710",
   "theme_color": "#2f6b3b",

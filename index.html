@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="명산 인증수첩" />
 <link rel="manifest" href="./manifest.webmanifest" />
 <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-<title>대한민국 100대 명산 인증 수첩 v100</title>
+<title>대한민국 100대 명산 인증 수첩 v101</title>
 <style>
 :root {
   /* 🐻 벨리곰 스타일 — 밝고 발랄한 파스텔 팔레트 */
@@ -249,6 +249,25 @@ h1{margin:0 0 10px;font-size:28px;font-weight:900;letter-spacing:-.8px;line-heig
 @media(max-width:680px){.wrap{padding-left:12px;padding-right:12px}h1{font-size:24px}.stat-row{grid-template-columns:repeat(2,1fr);gap:8px}.stat-value{font-size:22px}.hero{padding:22px 18px 18px;border-radius:20px}.quick-grid{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr}.card-header{padding:16px 14px 12px;gap:12px}.card-dot{width:38px;height:38px;flex:0 0 38px;font-size:11px}.mountain-name{font-size:17px}.heatmap-months{grid-template-columns:repeat(2,1fr)}.badge-grid{grid-template-columns:repeat(2,1fr)}.nav-btn{min-width:0;flex:1;font-size:9px;padding:6px 4px}}
 @media(max-width:480px){.card-actions{flex-direction:column;align-items:stretch}.card-actions .date-input,.card-actions .btn-visit,.card-actions .btn-today{flex:none;width:100%}.bottom-nav{padding:6px 4px calc(6px + env(safe-area-inset-bottom))}}
 </style>
+<link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
+<link rel="stylesheet" href="./vendor/markercluster/MarkerCluster.css" />
+<link rel="stylesheet" href="./vendor/markercluster/MarkerCluster.Default.css" />
+<style>
+/* ── 실제 지도(Leaflet) v101 ── */
+.svg-map-wrap.is-leaflet{background:none;overflow:hidden;touch-action:auto;}
+.leaflet-map-box{width:100%;height:min(72vh,620px);border-radius:18px;position:relative;z-index:0;isolation:isolate;}
+.lf-pin{background:none;border:none;}
+.lf-dot{display:flex;width:26px;height:26px;border-radius:999px;align-items:center;justify-content:center;font-size:10px;font-weight:900;color:#fff;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.28);box-sizing:border-box;transition:transform .15s;}
+.lf-dot.pending{background:linear-gradient(135deg,#ff8c42,#ffb07a)}
+.lf-dot.forest{background:linear-gradient(135deg,#ff5fa0,#ff8cc8)}
+.lf-dot.black{background:linear-gradient(135deg,#3ecf8e,#6ee8b4)}
+.lf-dot.both{background:linear-gradient(135deg,#b06aff,#cc99ff)}
+.lf-dot.selected{transform:scale(1.35);box-shadow:0 0 0 3px rgba(255,95,160,.55),0 2px 8px rgba(0,0,0,.3);}
+.leaflet-tooltip.lf-label{visibility:hidden;padding:1px 6px;font-size:11px;font-weight:800;color:#2d1b2e;border:1px solid #ffc8df;border-radius:8px;box-shadow:0 2px 6px rgba(255,95,160,.2);}
+.lf-show-labels .leaflet-tooltip.lf-label{visibility:visible;}
+.marker-cluster-small,.marker-cluster-medium,.marker-cluster-large{background-color:rgba(255,95,160,.25);}
+.marker-cluster-small div,.marker-cluster-medium div,.marker-cluster-large div{background-color:rgba(255,95,160,.85);color:#fff;font-weight:900;}
+</style>
 </head>
 <body>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -380,7 +399,7 @@ h1{margin:0 0 10px;font-size:28px;font-weight:900;letter-spacing:-.8px;line-heig
       <div class="svg-map-wrap" id="svgMapWrap"></div>
       <div class="map-info" id="mapInfo">
         <div class="map-info-title">산을 선택하세요</div>
-        <div class="map-info-sub">지도의 마커를 누르면 방문 기록과 인증 상태가 표시됩니다.</div>
+        <div class="map-info-sub">지도의 마커를 누르면 방문 기록과 인증 상태가 표시됩니다. 확대하면 산 이름이 보여요.</div>
       </div>
     </div>
   </div>
@@ -423,9 +442,11 @@ h1{margin:0 0 10px;font-size:28px;font-weight:900;letter-spacing:-.8px;line-heig
     </div>
   </div>
 
-  <div class="footer-note">대한민국 100대 명산 인증 수첩 v100</div>
+  <div class="footer-note">대한민국 100대 명산 인증 수첩 v101</div>
 </div>
 
+<script src="./vendor/leaflet/leaflet.js"></script>
+<script src="./vendor/markercluster/leaflet.markercluster.js"></script>
 <script>
 /* ─── MASTER 데이터 (위경도 포함) ─── */
 const MASTER = [
@@ -942,7 +963,7 @@ function deoverlap(positions, iterations=30, bounds=null){
 
 let selectedMapKey=null;
 
-function renderSvgMap(){
+function renderSvgMapLegacy(){
   const wrap=document.getElementById("svgMapWrap");
   const filtered=activeZone==="all"?MASTER:MASTER.filter(m=>m.zone===activeZone);
   const isAll=activeZone==="all";
@@ -1158,6 +1179,64 @@ function renderSvgMap(){
   wrap.innerHTML="";wrap.appendChild(svg);
 }
 
+/* ══════════════════════════════════
+   실제 지도 (Leaflet + OpenStreetMap) — v101
+   Leaflet을 못 불러오면 예전 SVG 지도로 대체
+══════════════════════════════════ */
+let lfMap=null, lfCluster=null, lfMarkers={}, lfLastZone=null;
+function mountainIcon(key){
+  const type=progressType(key);
+  const sel=selectedMapKey===key?" selected":"";
+  return L.divIcon({className:"lf-pin",html:`<span class="lf-dot ${type}${sel}">${dotLabel(type)}</span>`,iconSize:[26,26],iconAnchor:[13,13],tooltipAnchor:[0,-12]});
+}
+function fitZone(list){
+  if(!list.length) return;
+  if(list.length===1){lfMap.setView([list[0].lat,list[0].lng],10);return;}
+  lfMap.fitBounds(L.latLngBounds(list.map(m=>[m.lat,m.lng])),{padding:[30,30],maxZoom:10});
+}
+function updateLabelVisibility(){
+  if(lfMap) lfMap.getContainer().classList.toggle("lf-show-labels",lfMap.getZoom()>=9);
+}
+function selectMapMarker(key){
+  const prev=selectedMapKey;selectedMapKey=key;
+  [prev,key].forEach(k=>{if(k&&lfMarkers[k]) lfMarkers[k].setIcon(mountainIcon(k));});
+  showMapDetail(key);
+}
+function renderSvgMap(){
+  if(typeof L==="undefined"||!L.markerClusterGroup){renderSvgMapLegacy();return;}
+  const wrap=document.getElementById("svgMapWrap");
+  if(!lfMap){
+    wrap.innerHTML='<div id="leafletMap" class="leaflet-map-box"></div>';
+    wrap.classList.add("is-leaflet");
+    lfMap=L.map("leafletMap",{minZoom:6,maxZoom:16,maxBounds:[[32.5,123.5],[39.5,132.5]]});
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
+      maxZoom:19,
+      attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+    }).addTo(lfMap);
+    lfCluster=L.markerClusterGroup({maxClusterRadius:36,disableClusteringAtZoom:9,showCoverageOnHover:false});
+    lfMap.addLayer(lfCluster);
+    lfMap.on("zoomend",updateLabelVisibility);
+    lfMap.setView([36.2,127.8],7);
+  }
+  const list=activeZone==="all"?MASTER:MASTER.filter(m=>m.zone===activeZone);
+  lfCluster.clearLayers();lfMarkers={};
+  const layers=list.map(item=>{
+    const mk=L.marker([item.lat,item.lng],{icon:mountainIcon(item.key),title:item.name});
+    mk.bindTooltip(item.name.replace(/\([^)]*\)/,""),{permanent:true,direction:"top",className:"lf-label"});
+    mk.on("click",()=>selectMapMarker(item.key));
+    lfMarkers[item.key]=mk;
+    return mk;
+  });
+  lfCluster.addLayers(layers);
+  const zone=activeZone;
+  setTimeout(()=>{
+    if(zone!==activeZone) return; // 권역을 빠르게 바꾼 경우 마지막 것만 반영
+    lfMap.invalidateSize();
+    if(lfLastZone!==zone){fitZone(list);lfLastZone=zone;}
+    updateLabelVisibility();
+  },0);
+}
+
 function showMapDetail(key){
   const item=getItem(key),visits=getVisits(key),cert=getCert(key);if(!item) return;
   const regionDisplay=getRegionDisplay(item);
@@ -1328,7 +1407,7 @@ document.getElementById("heatmapPrevYear").addEventListener("click",()=>{heatmap
 document.getElementById("heatmapNextYear").addEventListener("click",()=>{heatmapYear++;renderHeatmap();});
 
 /* ─── PWA ─── */
-if("serviceWorker" in navigator) window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js?v=v100").catch(()=>{}));
+if("serviceWorker" in navigator) window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js?v=v101").catch(()=>{}));
 
 /* ─── 초기 렌더 ─── */
 setStaticCounts();populateQuickSelect();setViewButtons();setZoneButtons();updateLastSavedUI(getLastSavedAt());renderAll();
