@@ -1,7 +1,7 @@
-/* ─── 100대 명산 인증 수첩 — Service Worker v102 ─── */
-const CACHE_NAME = "mountain-v102-cache";
+/* ─── 100대 명산 인증 수첩 — Service Worker v104 ─── */
+const CACHE_NAME = "mountain-v104-cache";
 const ASSETS = [
-  "./index.html?v=v102",
+  "./index.html?v=v104",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
